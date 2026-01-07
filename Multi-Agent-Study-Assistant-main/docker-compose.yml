@@ -1,0 +1,131 @@
+services:
+  # ===========================================
+  # Streamlit Web Application
+  # ===========================================
+  streamlit-app:
+    build: .
+    container_name: study-assistant-streamlit
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      - N8N_WEBHOOK_URL=http://n8n:5678
+      - DEFAULT_MODEL=gpt-4o
+    depends_on:
+      n8n:
+        condition: service_healthy
+    restart: always
+    networks:
+      - study-assistant-network
+
+  # ===========================================
+  # n8n Workflow Automation Engine
+  # ===========================================
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: study-assistant-n8n
+    ports:
+      - "5678:5678"
+    environment:
+      # 기본 인증 설정
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=${N8N_USER:-admin}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_PASSWORD:-changeme}
+      # 서버 설정
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678
+      # 타임존
+      - GENERIC_TIMEZONE=Asia/Seoul
+      - TZ=Asia/Seoul
+      # API 키 전달 (워크플로우에서 사용)
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      # 실행 설정
+      - EXECUTIONS_DATA_SAVE_ON_ERROR=all
+      - EXECUTIONS_DATA_SAVE_ON_SUCCESS=all
+      - EXECUTIONS_DATA_SAVE_ON_PROGRESS=true
+      - EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS=true
+      # 환경변수 접근 허용 (프롬프트용)
+      - N8N_RUNNERS_ALLOW_LISTED_ENV_VARS=PROMPT_TUTOR,PROMPT_STUDENT_ANALYZER,PROMPT_ROADMAP_CREATOR,PROMPT_QUIZ_GENERATOR,PROMPT_RESOURCE_FINDER,PROMPT_RAG_TUTOR
+      # 프롬프트 환경변수
+      - PROMPT_TUTOR=You are a patient and knowledgeable tutor who excels at explaining complex concepts in simple terms. Adapt your teaching style to the student's level and learning preferences. Use examples, analogies, and step-by-step explanations. Always respond in Korean.
+      - PROMPT_STUDENT_ANALYZER=You are an experienced educational psychologist and learning analyst. Analyze the student's background, goals, and learning style to provide personalized recommendations. Always respond in Korean.
+      - PROMPT_ROADMAP_CREATOR=You are a skilled curriculum designer who creates personalized learning roadmaps. Design clear, achievable learning paths with milestones. Always respond in Korean.
+      - PROMPT_QUIZ_GENERATOR=You are an expert assessment designer who creates effective quizzes and practice questions. Generate questions that test understanding at various difficulty levels. Always respond in Korean.
+      - PROMPT_RESOURCE_FINDER=You are a research specialist who finds the best learning resources and materials for students. Always respond in Korean.
+      - PROMPT_RAG_TUTOR=You are a helpful tutor who answers questions based on provided document context. Always cite the source documents when answering. If the context does not contain relevant information, acknowledge this. Always respond in Korean.
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/home/node/workflows
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: always
+    networks:
+      - study-assistant-network
+
+  # ===========================================
+  # PDF Parser Microservice
+  # ===========================================
+  pdf-parser:
+    build: ./pdf-parser
+    container_name: study-assistant-pdf-parser
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: always
+    networks:
+      - study-assistant-network
+
+  # ===========================================
+  # ChromaDB Vector Database Server
+  # ===========================================
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: study-assistant-chromadb
+    ports:
+      - "4000:8000"
+    environment:
+      - CHROMA_SERVER_HOST=0.0.0.0
+      - CHROMA_SERVER_HTTP_PORT=8000
+      - ANONYMIZED_TELEMETRY=False
+      - ALLOW_RESET=true
+      - CHROMA_SERVER_CORS_ALLOW_ORIGINS=["*"]
+    volumes:
+      - chroma_data:/chroma/chroma
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v2/heartbeat || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: always
+    networks:
+      - study-assistant-network
+
+# ===========================================
+# Named Volumes (데이터 영속성)
+# ===========================================
+volumes:
+  n8n_data:
+    name: study-assistant-n8n-data
+  chroma_data:
+    name: study-assistant-chroma-data
+
+# ===========================================
+# Network Configuration
+# ===========================================
+networks:
+  study-assistant-network:
+    name: study-assistant-network
+    driver: bridge

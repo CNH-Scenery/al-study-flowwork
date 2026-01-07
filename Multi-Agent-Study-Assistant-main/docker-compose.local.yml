@@ -1,0 +1,26 @@
+# Local Development Override
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.local.yml up
+#
+# 이 파일은 로컬 개발 시 Streamlit 없이 n8n과 ChromaDB만 실행할 때 사용합니다.
+# Streamlit은 로컬에서 직접 실행: python -m streamlit run app.py
+
+version: "3.9"
+
+services:
+  # Streamlit 앱은 로컬에서 직접 실행하므로 비활성화
+  streamlit-app:
+    profiles:
+      - disabled
+
+  # n8n - 로컬 개발용 설정 오버라이드
+  n8n:
+    environment:
+      # 로컬에서 접근 가능한 웹훅 URL
+      - WEBHOOK_URL=http://localhost:5678
+    ports:
+      - "5678:5678"
+
+  # ChromaDB - 기본 설정 유지
+  chromadb:
+    ports:
+      - "8000:8000"

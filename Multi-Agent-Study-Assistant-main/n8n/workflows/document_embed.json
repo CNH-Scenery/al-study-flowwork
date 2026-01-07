@@ -1,0 +1,309 @@
+{
+  "name": "Document Embed",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "document-embed",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "document-embed-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst data = input.body || input;\n\nreturn [{\n  json: {\n    file_content: data.file_content || '',\n    file_name: data.file_name || 'document',\n    file_type: data.file_type || 'txt',\n    collection_name: data.collection_name || 'study_materials',\n    chunk_size: data.chunk_size || 1000,\n    chunk_overlap: data.chunk_overlap || 200\n  }\n}];"
+      },
+      "id": "prepare-input",
+      "name": "Prepare Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.file_type }}",
+              "value2": "pdf"
+            }
+          ]
+        }
+      },
+      "id": "check-file-type",
+      "name": "Is PDF?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://pdf-parser:8080/parse-and-chunk-base64",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"file_content\": \"{{ $json.file_content }}\",\n  \"file_name\": \"{{ $json.file_name }}\",\n  \"chunk_size\": {{ $json.chunk_size }},\n  \"chunk_overlap\": {{ $json.chunk_overlap }}\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "parse-pdf",
+      "name": "Parse PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [850, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Prepare Input').first().json;\nconst content = Buffer.from(input.file_content, 'base64').toString('utf-8');\n\n// Simple text chunking\nconst chunkSize = input.chunk_size || 1000;\nconst chunkOverlap = input.chunk_overlap || 200;\n\nconst chunks = [];\nlet start = 0;\nconst textLength = content.length;\n\nwhile (start < textLength) {\n  let end = Math.min(start + chunkSize, textLength);\n  \n  // Try to find sentence boundary\n  if (end < textLength) {\n    const searchStart = Math.max(end - 100, start);\n    const searchText = content.substring(searchStart, end);\n    const lastPeriod = searchText.lastIndexOf('.');\n    if (lastPeriod > 0) {\n      end = searchStart + lastPeriod + 1;\n    }\n  }\n  \n  const chunk = content.substring(start, end).trim();\n  if (chunk) {\n    chunks.push({\n      index: chunks.length,\n      content: chunk,\n      start: start,\n      end: end\n    });\n  }\n  \n  start = end < textLength ? end - chunkOverlap : textLength;\n}\n\nreturn [{\n  json: {\n    success: true,\n    file_name: input.file_name,\n    total_chunks: chunks.length,\n    chunks: chunks,\n    collection_name: input.collection_name\n  }\n}];"
+      },
+      "id": "chunk-text",
+      "name": "Chunk Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge results from PDF or Text path\nlet data;\nlet inputData = $('Prepare Input').first().json;\n\ntry {\n  // Try PDF path first\n  data = $('Parse PDF').first().json;\n} catch (e) {\n  // Fall back to text path\n  data = $('Chunk Text').first().json;\n}\n\nreturn [{\n  json: {\n    chunks: data.chunks || [],\n    file_name: data.file_name || inputData.file_name,\n    collection_name: inputData.collection_name,\n    total_chunks: data.total_chunks || 0\n  }\n}];"
+      },
+      "id": "merge-chunks",
+      "name": "Merge Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\nconst chunks = data.chunks || [];\n\n// Prepare texts for embedding (batch of up to 20)\nconst texts = chunks.map(c => c.content);\n\nreturn [{\n  json: {\n    texts: texts,\n    file_name: data.file_name,\n    collection_name: data.collection_name,\n    chunks: chunks\n  }\n}];"
+      },
+      "id": "prepare-embedding",
+      "name": "Prepare Embedding Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"text-embedding-3-small\",\n  \"input\": {{ JSON.stringify($json.texts) }}\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "create-embeddings",
+      "name": "Create Embeddings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1450, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-cred",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const prepData = $('Prepare Embedding Request').first().json;\nconst embedResponse = $('Create Embeddings').first().json;\n\nconst chunks = prepData.chunks;\nconst embeddings = embedResponse.data.map(d => d.embedding);\n\n// Prepare ChromaDB add request\nconst ids = chunks.map((c, i) => `${prepData.file_name}_${Date.now()}_${i}`);\nconst documents = chunks.map(c => c.content);\nconst metadatas = chunks.map((c, i) => ({\n  file_name: prepData.file_name,\n  chunk_index: i,\n  total_chunks: chunks.length,\n  start: c.start,\n  end: c.end\n}));\n\nreturn [{\n  json: {\n    collection_name: prepData.collection_name,\n    ids: ids,\n    embeddings: embeddings,\n    documents: documents,\n    metadatas: metadatas,\n    file_name: prepData.file_name,\n    total_chunks: chunks.length\n  }\n}];"
+      },
+      "id": "prepare-chromadb",
+      "name": "Prepare ChromaDB Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1650, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://chromadb:8000/api/v2/tenants/default_tenant/databases/default_database/collections/{{ $json.collection_name }}/add",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"ids\": {{ JSON.stringify($json.ids) }},\n  \"embeddings\": {{ JSON.stringify($json.embeddings) }},\n  \"documents\": {{ JSON.stringify($json.documents) }},\n  \"metadatas\": {{ JSON.stringify($json.metadatas) }}\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "add-to-chromadb",
+      "name": "Add to ChromaDB",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1850, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prepData = $('Prepare ChromaDB Request').first().json;\n\nreturn [{\n  json: {\n    success: true,\n    file_name: prepData.file_name,\n    chunks_added: prepData.total_chunks,\n    collection_name: prepData.collection_name,\n    message: `Successfully added ${prepData.total_chunks} chunks from ${prepData.file_name}`,\n    created_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "format-response",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2050, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "respond-webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2250, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Input": {
+      "main": [
+        [
+          {
+            "node": "Is PDF?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is PDF?": {
+      "main": [
+        [
+          {
+            "node": "Parse PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Chunk Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse PDF": {
+      "main": [
+        [
+          {
+            "node": "Merge Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chunk Text": {
+      "main": [
+        [
+          {
+            "node": "Merge Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Chunks": {
+      "main": [
+        [
+          {
+            "node": "Prepare Embedding Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Embedding Request": {
+      "main": [
+        [
+          {
+            "node": "Create Embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Embeddings": {
+      "main": [
+        [
+          {
+            "node": "Prepare ChromaDB Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare ChromaDB Request": {
+      "main": [
+        [
+          {
+            "node": "Add to ChromaDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add to ChromaDB": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

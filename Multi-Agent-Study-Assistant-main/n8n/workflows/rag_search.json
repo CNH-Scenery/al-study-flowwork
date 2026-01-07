@@ -1,0 +1,249 @@
+{
+  "name": "RAG Document Search",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rag-search",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "rag-search-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst data = input.body || input;\n\nreturn [{\n  json: {\n    question: data.question || '',\n    collection_name: data.collection_name || 'study_materials',\n    k: data.k || 4,\n    model: data.model || 'gpt-4o'\n  }\n}];"
+      },
+      "id": "prepare-input",
+      "name": "Prepare Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"text-embedding-3-small\",\n  \"input\": \"{{ $json.question }}\"\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "create-query-embedding",
+      "name": "Create Query Embedding",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [650, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-cred",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputData = $('Prepare Input').first().json;\nconst embedResponse = $('Create Query Embedding').first().json;\n\nconst queryEmbedding = embedResponse.data[0].embedding;\n\nreturn [{\n  json: {\n    question: inputData.question,\n    collection_name: inputData.collection_name,\n    k: inputData.k,\n    model: inputData.model,\n    query_embedding: queryEmbedding\n  }\n}];"
+      },
+      "id": "prepare-chromadb-query",
+      "name": "Prepare ChromaDB Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://chromadb:8000/api/v2/tenants/default_tenant/databases/default_database/collections/{{ $json.collection_name }}/query",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query_embeddings\": [{{ JSON.stringify($json.query_embedding) }}],\n  \"n_results\": {{ $json.k }},\n  \"include\": [\"documents\", \"metadatas\", \"distances\"]\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "query-chromadb",
+      "name": "Query ChromaDB",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputData = $('Prepare ChromaDB Query').first().json;\nconst chromaResult = $('Query ChromaDB').first().json;\n\n// Extract documents and metadata\nconst documents = chromaResult.documents?.[0] || [];\nconst metadatas = chromaResult.metadatas?.[0] || [];\nconst distances = chromaResult.distances?.[0] || [];\n\n// Format context for LLM\nlet context = '';\nconst sources = [];\n\nfor (let i = 0; i < documents.length; i++) {\n  const doc = documents[i];\n  const meta = metadatas[i] || {};\n  const distance = distances[i] || 0;\n  const score = 1 - distance; // Convert distance to similarity score\n  \n  context += `[Document ${i + 1}] (Source: ${meta.file_name || 'Unknown'}, Relevance: ${(score * 100).toFixed(1)}%)\\n`;\n  context += doc + '\\n\\n---\\n\\n';\n  \n  sources.push({\n    file_name: meta.file_name || 'Unknown',\n    chunk_index: meta.chunk_index,\n    score: score,\n    snippet: doc.substring(0, 200) + '...'\n  });\n}\n\nreturn [{\n  json: {\n    question: inputData.question,\n    context: context || 'No relevant documents found.',\n    sources: sources,\n    model: inputData.model,\n    has_context: documents.length > 0\n  }\n}];"
+      },
+      "id": "format-context",
+      "name": "Format Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"{{ $json.model }}\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"{{ $env.PROMPT_RAG_TUTOR || 'You are a helpful tutor who answers questions based on provided document context. Always cite the source documents when answering. If the context does not contain relevant information, acknowledge this. Always respond in Korean.' }}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Based on the following documents, please answer the question.\\n\\n## Documents:\\n{{ $json.context }}\\n\\n## Question:\\n{{ $json.question }}\\n\\nPlease provide a comprehensive answer based on the documents above. Cite specific sources when possible.\"\n    }\n  ],\n  \"temperature\": 0.6\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "generate-answer",
+      "name": "Generate Answer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1450, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-cred",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const contextData = $('Format Context').first().json;\nconst llmResponse = $('Generate Answer').first().json;\n\nconst answer = llmResponse.choices?.[0]?.message?.content || 'Unable to generate answer.';\n\nreturn [{\n  json: {\n    success: true,\n    question: contextData.question,\n    response: answer,\n    sources: contextData.sources,\n    has_context: contextData.has_context,\n    generated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "format-response",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1650, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "respond-webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1850, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Input": {
+      "main": [
+        [
+          {
+            "node": "Create Query Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Query Embedding": {
+      "main": [
+        [
+          {
+            "node": "Prepare ChromaDB Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare ChromaDB Query": {
+      "main": [
+        [
+          {
+            "node": "Query ChromaDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query ChromaDB": {
+      "main": [
+        [
+          {
+            "node": "Format Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Context": {
+      "main": [
+        [
+          {
+            "node": "Generate Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Answer": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

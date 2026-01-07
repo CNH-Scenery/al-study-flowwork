@@ -1,0 +1,84 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific - Data directories
+chroma_db/
+uploaded_docs/
+
+# Document files (except specific ones)
+*.pdf
+*.docx
+*.txt
+!requirements.txt
+!n8n/README.md
+
+# ===========================================
+# n8n Related (신규)
+# ===========================================
+# n8n 로컬 데이터 (Docker volume으로 관리)
+n8n_data/
+
+# n8n 크레덴셜 (민감 정보)
+n8n/credentials/
+!n8n/credentials/.gitkeep
+
+# ===========================================
+# Docker Related (신규)
+# ===========================================
+# Docker 볼륨 데이터
+docker-data/
+
+# ===========================================
+# Test & Coverage
+# ===========================================
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# ===========================================
+# Logs
+# ===========================================
+*.log
+logs/
+nul

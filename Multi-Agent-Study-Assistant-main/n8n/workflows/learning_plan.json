@@ -1,0 +1,250 @@
+{
+  "name": "Learning Plan Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "learning-plan",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "learning-plan-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst data = input.body || input;\n\nreturn [{\n  json: {\n    topic: data.topic || '',\n    subject_category: data.subject_category || '',\n    knowledge_level: data.knowledge_level || 'beginner',\n    learning_goal: data.learning_goal || '',\n    time_available: data.time_available || 5,\n    learning_style: data.learning_style || 'visual',\n    model: data.model || 'gpt-4o'\n  }\n}];"
+      },
+      "id": "prepare-input",
+      "name": "Prepare Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"{{ $json.model }}\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"{{ $env.PROMPT_STUDENT_ANALYZER || 'You are an experienced educational psychologist and learning analyst with expertise in understanding student needs, learning styles, and knowledge gaps. Always respond in Korean.' }}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Analyze the student's learning needs:\\n\\nTopic: {{ $json.topic }}\\nCategory: {{ $json.subject_category }}\\nLevel: {{ $json.knowledge_level }}\\nGoal: {{ $json.learning_goal }}\\nTime: {{ $json.time_available }} hours/week\\nStyle: {{ $json.learning_style }}\\n\\nProvide: Current Level Assessment, Knowledge Gaps, Prerequisites, Recommended Approach, Challenges and Solutions.\"\n    }\n  ],\n  \"temperature\": 0.6\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "student-analyzer",
+      "name": "Student Analyzer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [650, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-cred",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputData = $('Prepare Input').first().json;\nconst analysis = $('Student Analyzer').first().json;\nconst analysisContent = analysis.choices?.[0]?.message?.content || '';\n\nreturn [{\n  json: {\n    inputData: inputData,\n    analysisContent: analysisContent\n  }\n}];"
+      },
+      "id": "prepare-parallel",
+      "name": "Prepare Parallel Requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"{{ $json.inputData.model }}\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"{{ $env.PROMPT_ROADMAP_CREATOR || 'You are a skilled curriculum designer and educational strategist who creates personalized learning roadmaps. Always respond in Korean.' }}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Create a learning roadmap based on this analysis:\\n\\n{{ $json.analysisContent }}\\n\\nTopic: {{ $json.inputData.topic }}\\nGoal: {{ $json.inputData.learning_goal }}\\nTime: {{ $json.inputData.time_available }} hours/week\\n\\nProvide: Roadmap Overview, Phase-by-phase breakdown, Weekly schedule, Checkpoints.\"\n    }\n  ],\n  \"temperature\": 0.7\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "roadmap-creator",
+      "name": "Roadmap Creator",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 200],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-cred",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"{{ $json.inputData.model }}\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"{{ $env.PROMPT_RESOURCE_FINDER || 'You are a research specialist who finds the best learning resources and materials. Always respond in Korean.' }}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Find learning resources for:\\n\\nTopic: {{ $json.inputData.topic }}\\nGoal: {{ $json.inputData.learning_goal }}\\nLevel: {{ $json.inputData.knowledge_level }}\\n\\nProvide: Online courses, Videos, Books, Practice platforms with descriptions.\"\n    }\n  ],\n  \"temperature\": 0.6\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "resource-finder",
+      "name": "Resource Finder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 400],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-cred",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const prepareData = $('Prepare Parallel Requests').first().json;\nconst roadmap = $('Roadmap Creator').first().json;\nconst resources = $('Resource Finder').first().json;\n\nreturn [{\n  json: {\n    success: true,\n    topic: prepareData.inputData.topic,\n    subject_category: prepareData.inputData.subject_category,\n    knowledge_level: prepareData.inputData.knowledge_level,\n    analysis: prepareData.analysisContent,\n    roadmap: roadmap.choices?.[0]?.message?.content || 'Roadmap not available',\n    resources: resources.choices?.[0]?.message?.content || 'Resources not available',\n    generated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "combine-results",
+      "name": "Combine Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "respond-webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1450, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Input": {
+      "main": [
+        [
+          {
+            "node": "Student Analyzer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Student Analyzer": {
+      "main": [
+        [
+          {
+            "node": "Prepare Parallel Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Parallel Requests": {
+      "main": [
+        [
+          {
+            "node": "Roadmap Creator",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Resource Finder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Roadmap Creator": {
+      "main": [
+        [
+          {
+            "node": "Combine Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resource Finder": {
+      "main": [
+        [
+          {
+            "node": "Combine Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Results": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
